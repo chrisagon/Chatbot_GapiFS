@@ -1,0 +1,6 @@
+{
+  "name": "Admin des Connaissances",
+  "description": "Interface d'administration pour charger des documents sur Google Cloud Storage et indexer avec Gemini, alimentant les requêtes de TypeBot.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,2 @@
+LOGIN: { error: 'Mot de passe incorrect.' }
+SUBJECTS: { error: 'Session non autorisée ou expirée. Veuillez vous connecter.' }

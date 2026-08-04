@@ -1,0 +1,45 @@
+{
+  "entities": {
+    "BotFile": {
+      "title": "BotFile",
+      "description": "A file uploaded to the knowledge base.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "uri": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "gcsPath": { "type": "string" },
+        "localPath": { "type": "string" },
+        "uploadedAt": { "type": "string" },
+        "size": { "type": "number" },
+        "contentBase64": { "type": "string" }
+      },
+      "required": ["name", "mimeType"]
+    },
+    "BotSubject": {
+      "title": "BotSubject",
+      "description": "A subject/knowledge base category.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "folders": { "type": "array" }
+      },
+      "required": ["name"]
+    },
+    "DatabaseState": {
+      "title": "DatabaseState",
+      "description": "The entire database state.",
+      "type": "object",
+      "properties": {
+        "subjects": { "type": "array" },
+        "auditLogs": { "type": "array" }
+      }
+    }
+  },
+  "firestore": {
+    "app_state/{docId}": {
+      "schema": "DatabaseState",
+      "description": "Stores the entire app state in a single document for simplicity."
+    }
+  }
+}
