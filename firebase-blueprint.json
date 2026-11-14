@@ -1,45 +1,189 @@
 {
   "entities": {
-    "BotFile": {
-      "title": "BotFile",
-      "description": "A file uploaded to the knowledge base.",
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Publicly visible non-PII user profile summary.",
       "type": "object",
       "properties": {
-        "name": { "type": "string" },
-        "uri": { "type": "string" },
-        "mimeType": { "type": "string" },
-        "gcsPath": { "type": "string" },
-        "localPath": { "type": "string" },
-        "uploadedAt": { "type": "string" },
-        "size": { "type": "number" },
-        "contentBase64": { "type": "string" }
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["name", "mimeType"]
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
     },
-    "BotSubject": {
-      "title": "BotSubject",
-      "description": "A subject/knowledge base category.",
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user PII isolated under subcollection.",
       "type": "object",
       "properties": {
-        "name": { "type": "string" },
-        "folders": { "type": "array" }
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "lastLoginAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["name"]
+      "required": ["uid", "email", "lastLoginAt"]
     },
-    "DatabaseState": {
-      "title": "DatabaseState",
-      "description": "The entire database state.",
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Super Admin role assignment record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "SlugIndex": {
+      "title": "SlugIndex",
+      "description": "Unique URL slug reservation mapping to a workspace.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-z0-9-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["slug", "workspaceId", "ownerUid", "createdAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "User-owned knowledge base workspace with custom URL slug and optional API key.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 254 },
+        "slug": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-z0-9-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "publicQueryEnabled": { "type": "boolean" },
+        "apiKeyRequired": { "type": "boolean" },
+        "apiKeyHash": { "type": "string", "maxLength": 128 },
+        "apiKeyHint": { "type": "string", "maxLength": 16 },
+        "isLegacy": { "type": "boolean" },
+        "subjectCount": { "type": "number" },
+        "fileCount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerUid", "slug", "displayName", "status", "publicQueryEnabled", "apiKeyRequired", "isLegacy", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Knowledge base subject belonging to a workspace.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "files": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["name", "workspaceId", "ownerUid", "files", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Audit log entry scoped to a workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "user": { "type": "string", "maxLength": 254 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 64 },
+        "target": { "type": "string", "maxLength": 200 },
+        "details": { "type": "string", "maxLength": 500 },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "user", "action", "target", "details", "timestamp"]
+    },
+    "PublicWorkspaceRoute": {
+      "title": "PublicWorkspaceRoute",
+      "description": "Non-PII routing metadata for public TypeBot query endpoints.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "slug": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-z0-9-]+$" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "publicQueryEnabled": { "type": "boolean" },
+        "apiKeyRequired": { "type": "boolean" },
+        "apiKeyHash": { "type": "string", "maxLength": 128 },
+        "subjectNames": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["workspaceId", "ownerUid", "slug", "status", "publicQueryEnabled", "apiKeyRequired", "updatedAt"]
+    },
+    "PublicSubjectIndex": {
+      "title": "PublicSubjectIndex",
+      "description": "Non-PII subject file index for public TypeBot query resolution.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 64 },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "files": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["name", "workspaceId", "ownerUid", "files", "updatedAt"]
+    },
+    "AppState": {
+      "title": "AppState",
+      "description": "Legacy knowledge base state and chunked binary storage.",
       "type": "object",
       "properties": {
         "subjects": { "type": "array" },
-        "auditLogs": { "type": "array" }
+        "auditLogs": { "type": "array" },
+        "data": { "type": "string" }
       }
     }
   },
   "firestore": {
+    "users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Non-PII user summary document."
+    },
+    "users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user PII document (email, login timestamp)."
+    },
+    "admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Super Admin role assignment documents."
+    },
+    "slugs/{slug}": {
+      "schema": { "$ref": "#/entities/SlugIndex" },
+      "description": "Global unique slug index for user workspace URLs."
+    },
+    "workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Workspace configuration and owner settings."
+    },
+    "workspaces/{workspaceId}/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Subjects and indexed documents belonging to a workspace."
+    },
+    "workspaces/{workspaceId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Chronological audit logs scoped to a workspace."
+    },
+    "public_workspaces/{slug}": {
+      "schema": { "$ref": "#/entities/PublicWorkspaceRoute" },
+      "description": "Non-PII public routing entry for TypeBot query webhooks."
+    },
+    "public_workspaces/{slug}/subjects/{subjectKey}": {
+      "schema": { "$ref": "#/entities/PublicSubjectIndex" },
+      "description": "Non-PII subject document list for TypeBot query resolution."
+    },
     "app_state/{docId}": {
-      "schema": "DatabaseState",
-      "description": "Stores the entire app state in a single document for simplicity."
+      "schema": { "$ref": "#/entities/AppState" },
+      "description": "Legacy database document and sharded file chunks."
     }
   }
 }

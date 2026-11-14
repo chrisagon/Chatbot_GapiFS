@@ -1,15 +1,13 @@
-import { initializeApp } from "firebase/app";
-import { getFirestore, doc, getDoc, setDoc } from "firebase/firestore";
 import fs from "fs/promises";
 import path from "path";
-import { existsSync, mkdirSync, readFileSync } from "fs";
+import { existsSync, mkdirSync } from "fs";
 import { DatabaseState, BotFile } from "../types.js";
+import { fsGetDoc, fsSetDoc, isFirestoreConfigured } from "./firestoreRest.js";
 
 const LOCAL_DB_DIR = path.join(process.cwd(), "data");
 const LOCAL_DB_PATH = path.join(LOCAL_DB_DIR, "db.json");
 const LOCAL_UPLOADS_DIR = path.join(process.cwd(), "uploads");
 
-// Enforce local folder structure
 if (!existsSync(LOCAL_DB_DIR)) {
   mkdirSync(LOCAL_DB_DIR, { recursive: true });
 }
@@ -17,35 +15,20 @@ if (!existsSync(LOCAL_UPLOADS_DIR)) {
   mkdirSync(LOCAL_UPLOADS_DIR, { recursive: true });
 }
 
-const configPath = path.join(process.cwd(), "firebase-applet-config.json");
-let firebaseConfig: any = null;
-if (existsSync(configPath)) {
-  firebaseConfig = JSON.parse(readFileSync(configPath, "utf-8"));
-}
-
-let db: any = null;
-if (firebaseConfig) {
-  const app = initializeApp(firebaseConfig);
-  db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-}
-
-export async function loadDatabase(): Promise<DatabaseState> {
-  if (db) {
+export async function loadLegacyDatabase(idToken?: string): Promise<DatabaseState> {
+  if (isFirestoreConfigured()) {
     try {
-      const docRef = doc(db, "app_state", "database");
-      const docSnap = await getDoc(docRef);
-      if (docSnap.exists()) {
-        const data = docSnap.data() as DatabaseState;
+      const data = await fsGetDoc<DatabaseState>("app_state/database", idToken);
+      if (data) {
         if (!data.auditLogs) data.auditLogs = [];
         if (!data.subjects) data.subjects = [];
         return data;
       }
     } catch (err) {
-      console.error("Failed to load database from Firestore, attempting local fallback:", err);
+      console.error("Failed to load legacy database from Firestore, attempting local fallback:", err);
     }
   }
 
-  // Local fallback
   try {
     if (existsSync(LOCAL_DB_PATH)) {
       const raw = await fs.readFile(LOCAL_DB_PATH, "utf-8");
@@ -55,68 +38,65 @@ export async function loadDatabase(): Promise<DatabaseState> {
       return data;
     }
   } catch (err) {
-    console.error("Failed to load local database:", err);
+    console.error("Failed to load local legacy database:", err);
   }
 
   return { subjects: [], auditLogs: [] };
 }
 
-export async function saveDatabase(state: DatabaseState): Promise<void> {
-  if (db) {
+export async function saveLegacyDatabase(state: DatabaseState, idToken?: string): Promise<void> {
+  if (isFirestoreConfigured() && idToken) {
     try {
-      const docRef = doc(db, "app_state", "database");
-      await setDoc(docRef, state);
-      console.log("Database successfully saved to Firestore");
+      await fsSetDoc("app_state/database", state, idToken);
     } catch (err) {
-      console.error("Failed to save database to Firestore, saving locally as fallback:", err);
+      console.error("Failed to save legacy database to Firestore, saving locally:", err);
     }
   }
 
-  // Always save locally to be safe
   try {
     await fs.writeFile(LOCAL_DB_PATH, JSON.stringify(state, null, 2), "utf-8");
   } catch (err) {
-    console.error("Failed to save database locally:", err);
+    console.error("Failed to save legacy database locally:", err);
   }
 }
-
 
 export async function uploadFileToStorage(
   filename: string,
   buffer: Buffer,
-  mimeType: string,
-  subjectName: string
-): Promise<{ localPath?: string, firestoreFileId?: string, chunks?: number }> {
-  // Create sanitized filename
+  _mimeType: string,
+  subjectName: string,
+  workspaceId = "legacy",
+  idToken?: string
+): Promise<{ localPath?: string; firestoreFileId?: string; chunks?: number }> {
   const safeFilename = `${Date.now()}-${filename.replace(/[^a-zA-Z0-9.-]/g, "_")}`;
+  const safeWorkspace = workspaceId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const safeSubject = subjectName.replace(/[^a-zA-Z0-9_-]/g, "_");
 
-  // Save locally
-  const localDestDir = path.join(LOCAL_UPLOADS_DIR, subjectName);
+  const localDestDir = path.join(LOCAL_UPLOADS_DIR, safeWorkspace, safeSubject);
   if (!existsSync(localDestDir)) {
     await fs.mkdir(localDestDir, { recursive: true });
   }
 
   const localDestPath = path.join(localDestDir, safeFilename);
   await fs.writeFile(localDestPath, buffer);
-  
-  const result: any = { localPath: localDestPath };
 
-  // Shard into Firestore to bypass 1MB limit per document
-  if (db) {
+  const result: { localPath?: string; firestoreFileId?: string; chunks?: number } = {
+    localPath: localDestPath,
+  };
+
+  if (isFirestoreConfigured() && idToken) {
     try {
-      const CHUNK_SIZE = 500 * 1024; // 500 KB per chunk
+      const CHUNK_SIZE = 500 * 1024;
       const base64Data = buffer.toString("base64");
       const numChunks = Math.ceil(base64Data.length / CHUNK_SIZE);
-      
+
       for (let i = 0; i < numChunks; i++) {
         const chunkStr = base64Data.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-        const docRef = doc(db, "app_state", `file_${safeFilename}_chunk_${i}`);
-        await setDoc(docRef, { data: chunkStr });
+        await fsSetDoc(`app_state/file_${safeFilename}_chunk_${i}`, { data: chunkStr }, idToken);
       }
-      
+
       result.firestoreFileId = safeFilename;
       result.chunks = numChunks;
-      console.log(`Saved file contents to Firestore in ${numChunks} chunks`);
     } catch (e: any) {
       console.error("Failed to save file contents to Firestore chunks:", e.message);
     }
@@ -136,15 +116,15 @@ export async function getFileBuffer(file: BotFile): Promise<Buffer> {
     }
   }
 
-  if (file.firestoreFileId && file.chunks && db) {
+  if (file.firestoreFileId && file.chunks && isFirestoreConfigured()) {
     try {
-      console.log(`Restoring file buffer for ${file.name} from Firestore chunks...`);
       let combinedBase64 = "";
       for (let i = 0; i < file.chunks; i++) {
-        const docRef = doc(db, "app_state", `file_${file.firestoreFileId}_chunk_${i}`);
-        const snap = await getDoc(docRef);
-        if (snap.exists()) {
-          combinedBase64 += snap.data().data;
+        const chunkDoc = await fsGetDoc<{ data?: string }>(
+          `app_state/file_${file.firestoreFileId}_chunk_${i}`
+        );
+        if (chunkDoc && typeof chunkDoc.data === "string" && chunkDoc.data.length > 0) {
+          combinedBase64 += chunkDoc.data;
         } else {
           throw new Error(`Missing chunk ${i}`);
         }
@@ -157,7 +137,6 @@ export async function getFileBuffer(file: BotFile): Promise<Buffer> {
 
   if (file.contentBase64) {
     try {
-      console.log(`Restoring file buffer for ${file.name} from embedded database backup...`);
       return Buffer.from(file.contentBase64, "base64");
     } catch (err) {
       console.error(`Failed to decode base64 file content for ${file.name}:`, err);
@@ -167,17 +146,16 @@ export async function getFileBuffer(file: BotFile): Promise<Buffer> {
   throw new Error(`File contents not available for ${file.name}`);
 }
 
-export async function deleteFileFromStorage(file: BotFile): Promise<void> {
-  if (file.firestoreFileId && file.chunks && db) {
+export async function deleteFileFromStorage(file: BotFile, idToken?: string): Promise<void> {
+  if (file.firestoreFileId && file.chunks && isFirestoreConfigured() && idToken) {
     try {
-      // Clean up Firestore chunks
       for (let i = 0; i < file.chunks; i++) {
-        const docRef = doc(db, "app_state", `file_${file.firestoreFileId}_chunk_${i}`);
-        // Can't use deleteDoc easily without importing it, so let's import it above
-        // Wait, I can't import easily here unless I already have it. I'll just clear the data.
-        await setDoc(docRef, { data: "" });
+        await fsSetDoc(
+          `app_state/file_${file.firestoreFileId}_chunk_${i}`,
+          { data: "" },
+          idToken
+        );
       }
-      console.log(`Cleaned up chunks for ${file.firestoreFileId} in Firestore`);
     } catch (err) {
       console.error("Failed to clean up firestore chunks:", err);
     }
@@ -206,5 +184,3 @@ export function isFileAvailable(file: BotFile): boolean {
   }
   return false;
 }
-
-

@@ -2,13 +2,330 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default deny ALL
+    // Global Safety Net - Default deny ALL
     match /{document=**} {
       allow read, write: if false;
     }
 
+    // --- GLOBAL HARDENED HELPERS ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-.]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 3 && slug.size() <= 40 && slug.matches('^[a-z0-9-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isPrimaryAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'christof.thomas@gmail.com';
+    }
+
+    function isAdmin() {
+      return isPrimaryAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidUserPublic(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'workspaceId', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+        (!('workspaceId' in data) || (data.workspaceId is string && data.workspaceId.size() <= 128)) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'lastLoginAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'lastLoginAt']) &&
+        data.uid is string && data.uid == userId && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.lastLoginAt is string && data.lastLoginAt.size() <= 64;
+    }
+
+    function isValidAdminRecord(data, userId) {
+      return data.keys().hasAll(['uid', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.uid is string && data.uid == userId && data.uid.size() <= 128 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
+        (!('grantedBy' in data) || (data.grantedBy is string && data.grantedBy.size() <= 128)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidSlugIndex(data, slugId) {
+      return data.keys().hasAll(['slug', 'workspaceId', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['slug', 'workspaceId', 'ownerUid', 'createdAt']) &&
+        isValidSlug(data.slug) && data.slug == slugId &&
+        isValidId(data.workspaceId) &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidWorkspace(data, workspaceId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'slug', 'displayName', 'status', 'publicQueryEnabled', 'apiKeyRequired', 'isLegacy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'ownerEmail', 'slug', 'displayName', 'status', 'publicQueryEnabled', 'apiKeyRequired', 'apiKeyHash', 'apiKeyHint', 'isLegacy', 'subjectCount', 'fileCount', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) && data.id == workspaceId &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 254)) &&
+        isValidSlug(data.slug) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.status in ['active', 'suspended'] &&
+        data.publicQueryEnabled is bool &&
+        data.apiKeyRequired is bool &&
+        (!('apiKeyHash' in data) || (data.apiKeyHash is string && data.apiKeyHash.size() <= 128)) &&
+        (!('apiKeyHint' in data) || (data.apiKeyHint is string && data.apiKeyHint.size() <= 16)) &&
+        data.isLegacy is bool &&
+        (!('subjectCount' in data) || (data.subjectCount is number && data.subjectCount >= 0)) &&
+        (!('fileCount' in data) || (data.fileCount is number && data.fileCount >= 0)) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidSubject(data, workspaceId) {
+      return data.keys().hasAll(['name', 'workspaceId', 'ownerUid', 'files', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'workspaceId', 'ownerUid', 'files', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 64 && data.name.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.workspaceId is string && data.workspaceId == workspaceId &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.files is list && data.files.size() <= 200 &&
+        (data.files.size() == 0 || data.files[0] is map) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidAuditLog(data, workspaceId) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'user', 'action', 'target', 'details', 'timestamp']) &&
+        data.keys().hasOnly(['id', 'workspaceId', 'ownerUid', 'user', 'actorUid', 'action', 'target', 'details', 'timestamp']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.workspaceId is string && data.workspaceId == workspaceId &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.user is string && data.user.size() >= 1 && data.user.size() <= 254 &&
+        (!('actorUid' in data) || (data.actorUid is string && data.actorUid.size() <= 128)) &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 64 &&
+        data.target is string && data.target.size() >= 1 && data.target.size() <= 200 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 500 &&
+        data.timestamp is string && data.timestamp.size() <= 64;
+    }
+
+    function isValidPublicWorkspaceRoute(data, slugId) {
+      return data.keys().hasAll(['workspaceId', 'ownerUid', 'slug', 'status', 'publicQueryEnabled', 'apiKeyRequired', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'ownerUid', 'slug', 'status', 'publicQueryEnabled', 'apiKeyRequired', 'apiKeyHash', 'subjectNames', 'updatedAt']) &&
+        isValidId(data.workspaceId) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        isValidSlug(data.slug) && data.slug == slugId &&
+        data.status in ['active', 'suspended'] &&
+        data.publicQueryEnabled is bool &&
+        data.apiKeyRequired is bool &&
+        (!('apiKeyHash' in data) || (data.apiKeyHash is string && data.apiKeyHash.size() <= 128)) &&
+        (!('subjectNames' in data) || (data.subjectNames is list && data.subjectNames.size() <= 200 && (data.subjectNames.size() == 0 || data.subjectNames[0] is string))) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidPublicSubjectIndex(data) {
+      return data.keys().hasAll(['name', 'workspaceId', 'ownerUid', 'files', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'workspaceId', 'ownerUid', 'files', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 64 &&
+        isValidId(data.workspaceId) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.files is list && data.files.size() <= 200 &&
+        (data.files.size() == 0 || data.files[0] is map) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // --- COLLECTIONS ---
+
+    // 1. Users (Split PII)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isPrimaryAdmin();
+      allow create: if isValidId(userId) && isOwner(userId) && isValidUserPublic(incoming(), userId);
+      allow update: if isValidId(userId) && (isOwner(userId) || isAdmin()) &&
+        isValidUserPublic(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'workspaceId', 'updatedAt']);
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/info {
+        allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId) && isOwner(userId) && isValidUserPrivate(incoming(), userId);
+        allow update: if isValidId(userId) && isOwner(userId) &&
+          isValidUserPrivate(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'lastLoginAt']);
+        allow delete: if isValidId(userId) && isAdmin();
+      }
+    }
+
+    // 2. Super Admins
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isPrimaryAdmin();
+      allow create: if isValidId(userId) && isAdmin() && isValidAdminRecord(incoming(), userId);
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 3. Global Slug Reservations (No PII, requires verified user to check/claim)
+    match /slugs/{slugId} {
+      allow get: if isValidSlug(slugId) && isVerifiedUser();
+      allow list: if isPrimaryAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidSlug(slugId) && isVerifiedUser() &&
+        isValidSlugIndex(incoming(), slugId) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if false;
+      allow delete: if isValidSlug(slugId) && (isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid));
+    }
+
+    // 4. Workspaces (Owner & Super Admin only)
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && (isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid));
+      allow list: if isPrimaryAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(workspaceId) && isVerifiedUser() &&
+        isValidWorkspace(incoming(), workspaceId) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin()) &&
+        (isAdmin() || (incoming().isLegacy == false && incoming().status == 'active'));
+      allow update: if isValidId(workspaceId) && isVerifiedUser() &&
+        isValidWorkspace(incoming(), workspaceId) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().isLegacy == existing().isLegacy &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'slug', 'displayName', 'publicQueryEnabled', 'apiKeyRequired',
+              'apiKeyHash', 'apiKeyHint', 'subjectCount', 'fileCount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(workspaceId) && isAdmin();
+
+      // Subjects inside workspace
+      match /subjects/{subjectId} {
+        allow get: if isValidId(workspaceId) && isValidId(subjectId) && (
+          isAdmin() ||
+          (isVerifiedUser() && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid)
+        );
+        allow list: if isPrimaryAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid);
+        allow create: if isValidId(workspaceId) && isValidId(subjectId) && isVerifiedUser() &&
+          isValidSubject(incoming(), workspaceId) &&
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+          (
+            isAdmin() ||
+            (
+              incoming().ownerUid == request.auth.uid &&
+              get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid
+            )
+          );
+        allow update: if isValidId(workspaceId) && isValidId(subjectId) && isVerifiedUser() &&
+          isValidSubject(incoming(), workspaceId) &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            isAdmin() ||
+            (
+              existing().ownerUid == request.auth.uid &&
+              get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'files', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(subjectId) && (
+          isAdmin() ||
+          (isVerifiedUser() && existing().ownerUid == request.auth.uid &&
+            get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid)
+        );
+      }
+
+      // Audit logs inside workspace (no get() in allow list!)
+      match /auditLogs/{logId} {
+        allow get: if isValidId(workspaceId) && isValidId(logId) && (
+          isAdmin() ||
+          (isVerifiedUser() && (existing().ownerUid == request.auth.uid || existing().actorUid == request.auth.uid))
+        );
+        allow list: if isPrimaryAdmin() || (
+          isVerifiedUser() && (existing().ownerUid == request.auth.uid || existing().actorUid == request.auth.uid)
+        );
+        allow create: if isValidId(workspaceId) && isValidId(logId) && isVerifiedUser() &&
+          isValidAuditLog(incoming(), workspaceId) &&
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+          (
+            isAdmin() ||
+            (
+              incoming().ownerUid == request.auth.uid &&
+              get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid
+            )
+          );
+        allow update: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(logId) && isAdmin();
+      }
+    }
+
+    // 5. Public Workspace Query Routing (Zero PII, used by TypeBot server endpoint)
+    match /public_workspaces/{slugId} {
+      allow get: if isValidSlug(slugId);
+      allow list: if isPrimaryAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidSlug(slugId) && isVerifiedUser() &&
+        isValidPublicWorkspaceRoute(incoming(), slugId) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if isValidSlug(slugId) && isVerifiedUser() &&
+        isValidPublicWorkspaceRoute(incoming(), slugId) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().ownerUid == existing().ownerUid &&
+        (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow delete: if isValidSlug(slugId) && (isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid));
+
+      match /subjects/{subjectKey} {
+        allow get: if isValidSlug(slugId) && isValidId(subjectKey);
+        allow list: if isPrimaryAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid);
+        allow create: if isValidSlug(slugId) && isValidId(subjectKey) && isVerifiedUser() &&
+          isValidPublicSubjectIndex(incoming()) &&
+          (isAdmin() || incoming().ownerUid == request.auth.uid);
+        allow update: if isValidSlug(slugId) && isValidId(subjectKey) && isVerifiedUser() &&
+          isValidPublicSubjectIndex(incoming()) &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerUid == existing().ownerUid &&
+          (isAdmin() || existing().ownerUid == request.auth.uid);
+        allow delete: if isValidSlug(slugId) && isValidId(subjectKey) &&
+          (isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid));
+      }
+    }
+
+    // 6. Legacy State & Sharded File Binary Chunks
     match /app_state/{docId} {
-      allow read, write: if true;
+      allow get: if isValidId(docId);
+      allow list: if false;
+      allow create, update: if isValidId(docId) && isVerifiedUser() && incoming().keys().size() <= 10;
+      allow delete: if isValidId(docId) && isAdmin();
     }
   }
 }
